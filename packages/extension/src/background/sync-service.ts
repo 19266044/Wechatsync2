@@ -208,6 +208,7 @@ export async function performSync(
     html?: string
     markdown?: string
     cover?: string
+    titleOverrides?: Record<string, string>
     source?: { platform?: string }
     platformContents?: Record<string, { html: string; markdown: string }>
   },
@@ -345,6 +346,8 @@ export async function performSync(
 
   for (const accountId of cmsPlatformIds) {
     const account = cmsAccounts.find((a: any) => a.id === accountId)
+    const cmsTitle = normalizedArticle.titleOverrides?.[accountId]?.trim()
+    const accountArticle = cmsTitle ? { ...cmsArticle, title: cmsTitle } : cmsArticle
     if (!account) {
       const cmsResult: SyncResult = {
         platform: accountId,
@@ -388,13 +391,13 @@ export async function performSync(
 
       switch (account.type) {
         case 'wordpress':
-          result = await wordpressAdapter.publish(credentials, cmsArticle, { draftOnly: true })
+          result = await wordpressAdapter.publish(credentials, accountArticle, { draftOnly: true })
           break
         case 'typecho':
-          result = await metaweblogAdapter.publishToTypecho(credentials, cmsArticle, { draftOnly: true })
+          result = await metaweblogAdapter.publishToTypecho(credentials, accountArticle, { draftOnly: true })
           break
         case 'metaweblog':
-          result = await metaweblogAdapter.publish(credentials, cmsArticle, { draftOnly: true })
+          result = await metaweblogAdapter.publish(credentials, accountArticle, { draftOnly: true })
           break
         default:
           result = { success: false, error: '不支持的 CMS 类型' }

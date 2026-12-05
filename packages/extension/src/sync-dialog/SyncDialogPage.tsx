@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { X } from 'lucide-react'
 import { SyncDialog } from '@/components/sync-dialog'
-import type { Platform, Article, SyncResult, PlatformProgress, DialogStatus } from '@/components/sync-dialog/types'
+import type { Platform, Article, SyncResult, PlatformProgress, DialogStatus, SyncTitleOverrides } from '@/components/sync-dialog/types'
+import { applyTitleOverrides } from '@/lib/title-limits'
 
 const SELECTED_PLATFORMS_KEY = 'selectedPlatforms'
 
@@ -123,8 +124,10 @@ export function SyncDialogPage() {
     saveSelectedPlatforms([])
   }
 
-  const handleStartSync = () => {
+  const handleStartSync = (overrides?: SyncTitleOverrides) => {
     if (!article || selectedPlatforms.length === 0) return
+    const finalArticle = applyTitleOverrides(article, overrides)
+    setArticle(finalArticle)
     const syncId = `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
     setCurrentSyncId(syncId)
     setStatus('syncing')
@@ -134,15 +137,17 @@ export function SyncDialogPage() {
 
     postToParent({
       type: 'START_SYNC',
-      article,
+      article: finalArticle,
       platforms: selectedPlatforms,
       syncId,
     })
   }
 
-  const handleRetryFailed = () => {
+  const handleRetryFailed = (overrides?: SyncTitleOverrides) => {
     const failed = results.filter(r => !r.success).map(r => r.platform)
     if (failed.length === 0 || !article) return
+    const finalArticle = applyTitleOverrides(article, overrides)
+    setArticle(finalArticle)
     const syncId = `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
     setCurrentSyncId(syncId)
     setStatus('syncing')
@@ -151,7 +156,7 @@ export function SyncDialogPage() {
 
     postToParent({
       type: 'START_SYNC',
-      article,
+      article: finalArticle,
       platforms: failed,
       syncId,
     })

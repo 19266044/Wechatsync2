@@ -4,4 +4,12 @@ export { PlatformList } from './PlatformList'
 export { PromoBanner } from './PromoBanner'
 export { SharePrompt } from './SharePrompt'
 export { TipBar } from './TipBar'
-export type { SyncDialogProps, Platform, Article, SyncResult, DialogStatus } from './types'
+export { TitleConfirm } from './TitleConfirm'
+export type {
+  SyncDialogProps,
+  Platform,
+  Article,
+  SyncResult,
+  DialogStatus,
+  SyncTitleOverrides,
+} from './types'

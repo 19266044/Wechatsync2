@@ -414,6 +414,12 @@ export async function syncToPlatform(
       }
     }
 
+    // 发布前确认标题时可能为该平台单独设置了标题（适配各平台长度限制）
+    const overrideTitle = article.titleOverrides?.[platformId]?.trim()
+    if (overrideTitle) {
+      platformArticle = { ...platformArticle, title: overrideTitle }
+    }
+
     // 默认只保存草稿，带超时保护
     return await withTimeout(
       adapter.publish(platformArticle, {

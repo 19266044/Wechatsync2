@@ -12,6 +12,16 @@ export interface Article {
   content: string
   summary?: string
   cover?: string
+  /** 平台级标题覆盖（发布前确认标题时设置，键为平台 id） */
+  titleOverrides?: Record<string, string>
+}
+
+/** 发布前确认标题的结果 */
+export interface SyncTitleOverrides {
+  /** 统一标题 */
+  title: string
+  /** 仅针对特定平台的标题（超限平台单独裁剪时使用） */
+  platformTitles: Record<string, string>
 }
 
 export interface SyncResult {
@@ -50,8 +60,8 @@ export interface SyncDialogProps {
   onTogglePlatform: (id: string) => void
   onSelectAll: () => void
   onDeselectAll: () => void
-  onStartSync: () => void
-  onRetryFailed: () => void
+  onStartSync: (overrides?: SyncTitleOverrides) => void
+  onRetryFailed: (overrides?: SyncTitleOverrides) => void
   onReset: () => void
   onCancel?: () => void
 

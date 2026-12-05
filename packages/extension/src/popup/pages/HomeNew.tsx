@@ -4,7 +4,7 @@ import { Settings, User, Clock, X, Download, Info } from 'lucide-react'
 import { useSyncStore } from '../stores/sync'
 import { SettingsDrawer } from '../components/SettingsDrawer'
 import { SyncDialog } from '@/components/sync-dialog'
-import type { Platform as DialogPlatform } from '@/components/sync-dialog'
+import type { Platform as DialogPlatform, SyncTitleOverrides } from '@/components/sync-dialog'
 import { trackPageView, trackFeatureDiscovery } from '../../lib/analytics'
 import { createLogger } from '../../lib/logger'
 import { getCachedUpdateInfo, dismissUpdate, type UpdateCheckResult } from '../../lib/version-check'
@@ -108,13 +108,13 @@ export function HomeNew() {
   }
 
   // Start sync with rate-limit check
-  const handleStartSync = async () => {
+  const handleStartSync = async (overrides?: SyncTitleOverrides) => {
     const warning = await checkRateLimit()
     if (warning) {
       setRateLimitWarning(warning)
       setTimeout(() => setRateLimitWarning(null), 8000)
     }
-    startSync()
+    startSync(overrides)
   }
 
   const successCount = results.filter(r => r.success).length

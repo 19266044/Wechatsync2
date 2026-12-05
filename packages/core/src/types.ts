@@ -13,6 +13,8 @@ export interface Article {
   cover?: string
   tags?: string[]
   category?: string
+  /** 平台级标题覆盖（键为平台 id），用于适配各平台不同的标题长度限制 */
+  titleOverrides?: Record<string, string>
   source?: {
     url: string
     platform: string

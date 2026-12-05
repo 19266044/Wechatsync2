@@ -10,6 +10,7 @@ import {
 } from '../../lib/analytics'
 import { checkSyncFrequency } from '../../lib/rate-limit'
 import { createLogger } from '../../lib/logger'
+import { applyTitleOverrides } from '../../lib/title-limits'
 
 const logger = createLogger('SyncStore')
 
@@ -63,6 +64,14 @@ interface Article {
   content: string
   summary?: string
   cover?: string
+  /** 平台级标题覆盖（发布前确认标题时设置） */
+  titleOverrides?: Record<string, string>
+}
+
+/** 发布前确认标题的结果 */
+interface SyncTitleOverrides {
+  title: string
+  platformTitles: Record<string, string>
 }
 
 interface SyncResult {
@@ -145,8 +154,8 @@ interface SyncState {
   selectAll: () => void
   deselectAll: () => void
   checkRateLimit: () => Promise<string | null>
-  startSync: () => Promise<void>
-  retryFailed: () => Promise<void>
+  startSync: (overrides?: SyncTitleOverrides) => Promise<void>
+  retryFailed: (overrides?: SyncTitleOverrides) => Promise<void>
   reset: () => void
   updateProgress: (result: SyncResult) => void
   updateImageProgress: (progress: ImageProgress | null) => void
@@ -399,8 +408,9 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     return checkSyncFrequency(selectedPlatforms)
   },
 
-  startSync: async () => {
-    const { article, selectedPlatforms, platforms } = get()
+  startSync: async (overrides) => {
+    const { article: rawArticle, selectedPlatforms, platforms } = get()
+    const article = rawArticle ? applyTitleOverrides(rawArticle, overrides) : null
     logger.debug('startSync called', { article, selectedPlatforms })
 
     if (!article) {
@@ -419,7 +429,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     // 生成 syncId（在发送消息前设置，以便立即过滤消息）
     const syncId = `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
 
-    set({ status: 'syncing', results: [], error: null, imageProgress: null, platformProgress: new Map(), currentSyncId: syncId })
+    set({ article, status: 'syncing', results: [], error: null, imageProgress: null, platformProgress: new Map(), currentSyncId: syncId })
 
     try {
       // SYNC_ARTICLE 现在同时处理 DSL 和 CMS 平台
@@ -471,8 +481,9 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     }
   },
 
-  retryFailed: async () => {
-    const { article, results, platforms } = get()
+  retryFailed: async (overrides) => {
+    const { article: rawArticle, results, platforms } = get()
+    const article = rawArticle ? applyTitleOverrides(rawArticle, overrides) : null
 
     if (!article) {
       set({ error: '未检测到文章内容' })
@@ -495,7 +506,7 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     // 生成新的 syncId
     const syncId = `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
 
-    set({ status: 'syncing', results: successResults, error: null, imageProgress: null, platformProgress: new Map(), currentSyncId: syncId })
+    set({ article, status: 'syncing', results: successResults, error: null, imageProgress: null, platformProgress: new Map(), currentSyncId: syncId })
 
     try {
       // SYNC_ARTICLE 现在同时处理 DSL 和 CMS 平台

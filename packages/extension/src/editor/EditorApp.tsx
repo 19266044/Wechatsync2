@@ -2,7 +2,8 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { X, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { SyncDialog } from '@/components/sync-dialog'
-import type { Platform, SyncResult, PlatformProgress } from '@/components/sync-dialog/types'
+import type { Platform, SyncResult, PlatformProgress, SyncTitleOverrides } from '@/components/sync-dialog/types'
+import { applyTitleOverrides } from '../lib/title-limits'
 import { createLogger } from '../lib/logger'
 
 const logger = createLogger('Editor')
@@ -171,9 +172,16 @@ export function EditorApp() {
     saveSelectedPlatforms([])
   }
 
-  const handleStartSync = () => {
-    const editedArticle = getEditedArticle()
-    if (!editedArticle || selectedPlatforms.length === 0) return
+  const handleStartSync = (overrides?: SyncTitleOverrides) => {
+    const edited = getEditedArticle()
+    if (!edited || selectedPlatforms.length === 0) return
+    const editedArticle = applyTitleOverrides(edited, overrides)
+
+    // 确认后的标题同步回编辑器与卡片，便于失败重试时复用
+    if (overrides?.title && titleRef.current) {
+      titleRef.current.innerText = overrides.title
+    }
+    setArticle(prev => (prev ? applyTitleOverrides(prev, overrides) : prev))
 
     const syncId = `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
     setCurrentSyncId(syncId)
@@ -190,12 +198,18 @@ export function EditorApp() {
     }), '*')
   }
 
-  const handleRetryFailed = () => {
+  const handleRetryFailed = (overrides?: SyncTitleOverrides) => {
     const failedPlatforms = results.filter(r => !r.success).map(r => r.platform)
     if (failedPlatforms.length === 0) return
 
-    const editedArticle = getEditedArticle()
-    if (!editedArticle) return
+    const edited = getEditedArticle()
+    if (!edited) return
+    const editedArticle = applyTitleOverrides(edited, overrides)
+
+    if (overrides?.title && titleRef.current) {
+      titleRef.current.innerText = overrides.title
+    }
+    setArticle(prev => (prev ? applyTitleOverrides(prev, overrides) : prev))
 
     const syncId = `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
     setCurrentSyncId(syncId)
