@@ -6,6 +6,7 @@ import type { Article, AuthResult, SyncResult, PlatformMeta } from '../../types'
 import type { PublishOptions } from '../types'
 import { createLogger } from '../../lib/logger'
 import { parseMarkdownImages } from '../../lib/markdown-images'
+import { downloadImageBlob, isWeixinImageHost } from '../../lib/image-fetch'
 
 const logger = createLogger('Weibo')
 
@@ -27,9 +28,16 @@ export class WeiboAdapter extends CodeAdapter {
   /** 预处理配置: 微博使用 HTML 格式 */
   readonly preprocessConfig = {
     outputFormat: 'html' as const,
+    // 微信排版常用 background-image 承载海报/装饰图，不提取就会整块丢失
+    extractBackgroundImages: true,
+    // <svg><foreignObject> 里的文字（如海报上的「喜报」）在编辑器里会被过滤，提前拍平
+    flattenSvgText: true,
   }
 
   private userConfig: WeiboUserConfig | null = null
+
+  /** 本次发布中上传失败的图片数量（失败图会被移除，避免正文留破图） */
+  private failedImageCount = 0
 
   /** 微博 API 需要的 Header 规则 */
   private readonly HEADER_RULES = [
@@ -115,6 +123,7 @@ export class WeiboAdapter extends CodeAdapter {
   async publish(article: Article, options?: PublishOptions): Promise<SyncResult> {
     return this.withHeaderRules(this.HEADER_RULES, async () => {
       logger.info('Starting publish...')
+      this.failedImageCount = 0
 
       const config = await this.getUserConfig()
       if (!config?.uid) {
@@ -221,6 +230,9 @@ export class WeiboAdapter extends CodeAdapter {
         postId: postId,
         postUrl: draftUrl,
         draftOnly: options?.draftOnly ?? true,
+        message: this.failedImageCount > 0
+          ? `${this.failedImageCount} 张图片上传失败，已从正文移除`
+          : undefined,
       })
     }).catch((error) => this.createResult(false, {
       error: (error as Error).message,
@@ -245,6 +257,20 @@ export class WeiboAdapter extends CodeAdapter {
     if (src.startsWith('data:')) {
       logger.debug('Uploading data URI image via direct upload')
       return this.uploadDataUri(src)
+    }
+
+    // 先自己下载图片再直传微博图床。
+    // 微博服务端去拉 mmbiz.qpic.cn 等微信图床时会被微信侧拦截，
+    // 拉取失败就会在正文里留下微信外链，编辑器显示「图片来自微信，请手动上传」。
+    const direct = await this.tryUploadByDownload(src)
+    if (direct) {
+      return direct
+    }
+
+    // 微信图床靠微博服务端去拉必定失败（微信会拦），再走 asyncuploadimg
+    // 只会白等 30 轮轮询，直接抛错让上层把这张图从正文里移除。
+    if (isWeixinImageHost(src)) {
+      throw new Error('微信图片下载失败（防盗链）')
     }
 
     const config = await this.getUserConfig()
@@ -308,7 +334,41 @@ export class WeiboAdapter extends CodeAdapter {
     const blob = new Blob([bytes], { type: mimeType })
 
     logger.debug(`Uploading blob: ${mimeType}, size: ${blob.size}`)
+    return this.uploadBlob(blob)
+  }
 
+  /**
+   * 尝试自己下载图片后直传微博图床。
+   *
+   * 微信图床必须「不带 Referer」请求：扩展 SW 默认会带上
+   * `Referer: chrome-extension://<扩展ID>/`，微信会返回一张 2.8 KB 的
+   * 「此图片来自微信公众平台 未经允许不可引用」占位图（HTTP 200），
+   * 传上去正文里就是那张水印图。具体见 lib/image-fetch.ts 的说明。
+   *
+   * 失败返回 null，由调用方决定退回服务端拉取还是放弃。
+   */
+  private async tryUploadByDownload(src: string): Promise<ImageUploadResult | null> {
+    const downloaded = await downloadImageBlob(
+      (url, init) => this.runtime.fetch(url, init),
+      src,
+      msg => logger.debug(`[download] ${msg}`)
+    )
+
+    if (!downloaded) {
+      logger.warn(`图片下载失败: ${src}`)
+      return null
+    }
+
+    try {
+      return await this.uploadBlob(downloaded.blob)
+    } catch (error) {
+      logger.warn(`图片直传微博图床失败: ${(error as Error).message}`)
+      return null
+    }
+  }
+
+  /** 上传二进制到微博图床，返回带 data-pid 的图片信息 */
+  private async uploadBlob(blob: Blob): Promise<ImageUploadResult> {
     const reqId = this.generateReqId()
     const uploadUrl = `https://picupload.weibo.com/interface/pic_upload.php?app=miniblog&s=json&p=1&data=1&url=&markpos=1&logo=0&nick=&file_source=4&_rid=${reqId}`
 
@@ -338,13 +398,9 @@ export class WeiboAdapter extends CodeAdapter {
     }
 
     const pid = result.data.pics.pic_1.pid
-    const imgUrl = `https://wx3.sinaimg.cn/large/${pid}.jpg`
-
     return {
-      url: imgUrl,
-      attrs: {
-        'data-pid': pid,
-      },
+      url: `https://wx3.sinaimg.cn/large/${pid}.jpg`,
+      attrs: { 'data-pid': pid },
     }
   }
 
@@ -426,6 +482,10 @@ export class WeiboAdapter extends CodeAdapter {
         logger.debug(`Image uploaded: ${imgInfo.url}`)
       } catch (error) {
         logger.error(`Failed to upload image: ${src}`, error)
+        this.failedImageCount++
+        // 上传失败时不要把微信/外站链接留在正文里，
+        // 否则微博编辑器会渲染成「图片来自微信，请手动上传」的破图
+        result = result.replace(full, '')
       }
 
       await this.delay(300)

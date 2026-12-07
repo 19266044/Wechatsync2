@@ -56,7 +56,7 @@ describe('CLI/MCP DOM preprocessing', () => {
     expect(browser.tabs.sendMessage.mock.calls.map(call => call[0])).toEqual([1, 2])
     expect(browser.windows.create).not.toHaveBeenCalled()
     expect(syncToMultiplePlatforms).toHaveBeenCalledWith(
-      ['weixin'], expect.objectContaining({ platformContents: contents }), expect.anything(), 'mcp')
+      ['weixin'], expect.objectContaining({ platformContents: contents }), expect.anything(), 'mcp', expect.anything())
   })
 
   it('bounds candidate attempts and uses the temporary preprocessing window', async () => {
@@ -77,6 +77,6 @@ describe('CLI/MCP DOM preprocessing', () => {
     await sync
     expect(browser.windows.remove).toHaveBeenCalledWith(10)
     expect(syncToMultiplePlatforms).toHaveBeenCalledWith(
-      ['weixin'], expect.objectContaining({ html: '<p>raw</p>' }), expect.anything(), 'mcp')
+      ['weixin'], expect.objectContaining({ html: '<p>raw</p>' }), expect.anything(), 'mcp', expect.anything())
   })
 })

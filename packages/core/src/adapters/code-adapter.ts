@@ -46,6 +46,15 @@ export interface ImageProcessOptions {
   skipPatterns?: string[]
   /** 进度回调 */
   onProgress?: (current: number, total: number) => void
+  /**
+   * 上传失败时把这张图从正文里删掉（默认保留原链接）。
+   *
+   * 外站图片（尤其微信图床）留在正文里，目标平台的编辑器会渲染成
+   * 「此图片来自微信公众平台 未经允许不可引用」的破图，比直接缺图更难看。
+   */
+  removeOnFailure?: boolean
+  /** 上传失败计数回调（用于结果里提示「N 张图片上传失败」） */
+  onFailure?: (src: string, error: Error) => void
 }
 
 /**
@@ -230,7 +239,7 @@ export abstract class CodeAdapter implements PlatformAdapter {
     uploadFn: (src: string) => Promise<ImageUploadResult>,
     options?: ImageProcessOptions
   ): Promise<string> {
-    const { skipPatterns = [], onProgress } = options || {}
+    const { skipPatterns = [], onProgress, removeOnFailure, onFailure } = options || {}
 
     // 提取所有图片（HTML + Markdown）
     const matches: { full: string; src: string; alt?: string; type: 'html' | 'markdown' }[] = []
@@ -308,6 +317,10 @@ export abstract class CodeAdapter implements PlatformAdapter {
         logger.debug(`Image uploaded: ${uploadResult.url}`)
       } catch (error) {
         logger.error(`Failed to upload image: ${src}`, error)
+        onFailure?.(src, error as Error)
+        if (removeOnFailure) {
+          result = result.replace(full, '')
+        }
         // 继续处理其他图片
       }
 

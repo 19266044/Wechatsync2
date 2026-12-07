@@ -10,6 +10,8 @@ export interface Platform {
 export interface Article {
   title: string
   content: string
+  /** 预处理后的正文 HTML（复制到剪贴板时用） */
+  html?: string
   summary?: string
   cover?: string
   /** 平台级标题覆盖（发布前确认标题时设置，键为平台 id） */
@@ -22,6 +24,8 @@ export interface SyncTitleOverrides {
   title: string
   /** 仅针对特定平台的标题（超限平台单独裁剪时使用） */
   platformTitles: Record<string, string>
+  /** 发布方式：草稿（默认，安全）/ 直接发布 */
+  publishMode?: 'draft' | 'publish'
 }
 
 export interface SyncResult {

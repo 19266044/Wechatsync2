@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, Check, ChevronDown, Sparkles, Type } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Send, Sparkles, Type } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { PLATFORM_TITLE_LIMITS, countTitleChars, fitTitle, getTitleLimit } from '@/lib/title-limits'
+import { supportsDirectPublish } from '@/lib/platform-support'
 import type { Platform, SyncTitleOverrides } from './types'
 
 interface TitleConfirmProps {
@@ -39,6 +40,10 @@ export function TitleConfirm({
     initialPlatformTitles || {}
   )
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [publishMode, setPublishMode] = useState<'draft' | 'publish'>('draft')
+
+  // 已选平台里支持直接发布的
+  const directPublishPlatforms = platforms.filter(p => supportsDirectPublish(p.id))
 
   // 平台生效标题 = 平台自定义标题（非空）> 统一标题
   const effectiveTitle = (platformId: string) => {
@@ -92,7 +97,7 @@ export function TitleConfirm({
       const v = value.trim()
       if (v && v !== finalTitle) overrides[id] = v
     }
-    onConfirm({ title: finalTitle, platformTitles: overrides })
+    onConfirm({ title: finalTitle, platformTitles: overrides, publishMode })
   }
 
   return (
@@ -258,6 +263,44 @@ export function TitleConfirm({
           })}
         </div>
       </div>
+
+      {directPublishPlatforms.length > 0 && (
+        <div className="rounded-lg border bg-background p-3 space-y-2">
+          <div className="flex items-center gap-1.5">
+            <Send className="w-3.5 h-3.5 text-primary" />
+            <span className="text-xs font-medium text-muted-foreground">发布方式</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => setPublishMode('draft')}
+              className={cn(
+                'rounded-md border px-2 py-1.5 text-xs transition-colors',
+                publishMode === 'draft'
+                  ? 'border-primary bg-primary/10 text-primary font-medium'
+                  : 'text-muted-foreground hover:bg-muted'
+              )}
+            >
+              存草稿
+            </button>
+            <button
+              onClick={() => setPublishMode('publish')}
+              className={cn(
+                'rounded-md border px-2 py-1.5 text-xs transition-colors',
+                publishMode === 'publish'
+                  ? 'border-amber-500 bg-amber-50 text-amber-700 font-medium dark:bg-amber-950/30 dark:text-amber-400'
+                  : 'text-muted-foreground hover:bg-muted'
+              )}
+            >
+              直接发布
+            </button>
+          </div>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            {publishMode === 'draft'
+              ? '各平台存为草稿，你确认后再自己点发布。'
+              : `${directPublishPlatforms.map(p => p.name).join('、')} 会直接公开发布（可能进入平台审核），其余平台仍存草稿。`}
+          </p>
+        </div>
+      )}
 
       {overRows.length > 0 && (
         <div className="rounded-lg bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-600 dark:text-red-400 leading-relaxed">

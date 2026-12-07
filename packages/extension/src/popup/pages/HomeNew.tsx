@@ -8,6 +8,7 @@ import type { Platform as DialogPlatform, SyncTitleOverrides } from '@/component
 import { trackPageView, trackFeatureDiscovery } from '../../lib/analytics'
 import { createLogger } from '../../lib/logger'
 import { getCachedUpdateInfo, dismissUpdate, type UpdateCheckResult } from '../../lib/version-check'
+import { BUILD_TAG } from '../../lib/build-info'
 
 const logger = createLogger('HomeNew')
 
@@ -161,6 +162,13 @@ export function HomeNew() {
           </button>
         </nav>
       </header>
+
+      {/* 构建标记：改完代码要确认加载的是新版，就看这一行 */}
+      <div className="px-4 pt-1 -mb-1">
+        <p className="text-[10px] text-muted-foreground/70 text-right leading-none">
+          build {BUILD_TAG}
+        </p>
+      </div>
 
       {/* Version update banner */}
       {updateInfo?.hasUpdate && updateInfo.info && (

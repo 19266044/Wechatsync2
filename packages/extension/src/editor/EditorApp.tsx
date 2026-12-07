@@ -195,6 +195,7 @@ export function EditorApp() {
       article: editedArticle,
       platforms: selectedPlatforms,
       syncId,
+      draftOnly: overrides?.publishMode !== 'publish',
     }), '*')
   }
 
@@ -222,6 +223,7 @@ export function EditorApp() {
       article: editedArticle,
       platforms: failedPlatforms,
       syncId,
+      draftOnly: overrides?.publishMode !== 'publish',
     }), '*')
   }
 

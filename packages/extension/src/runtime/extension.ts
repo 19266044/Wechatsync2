@@ -26,7 +26,10 @@ export class ExtensionRuntime implements RuntimeInterface {
     try {
       const response = await fetch(url, {
         ...options,
-        credentials: 'include',
+        // 默认带上 cookie（发帖接口需要登录态），
+        // 但下载第三方图片时必须允许调用方显式关掉，否则会把微博/头条的
+        // cookie 一起发给外站图床
+        credentials: options?.credentials ?? 'include',
         signal: controller.signal,
       })
       return response

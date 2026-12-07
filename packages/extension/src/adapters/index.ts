@@ -48,6 +48,10 @@ import {
   SspaiAdapter,
 } from '@wechatsync/core'
 
+// 头条号适配器依赖 chrome.scripting 在页面 MAIN world 执行请求（风控签名），
+// 因此放在扩展侧而不是 core
+import { ToutiaoAdapter } from './toutiao'
+
 // 私有适配器 - private/ 目录通过 git submodule 管理
 const privateModules = import.meta.glob<Record<string, unknown>>(
   '@wechatsync/core/adapters/platforms/private/*.ts',
@@ -86,6 +90,7 @@ const ADAPTER_CLASSES: AdapterConstructor[] = [
   WeiboAdapter,
   BilibiliAdapter,
   BaijiahaoAdapter,
+  ToutiaoAdapter,
   CSDNAdapter,
   YuqueAdapter,
   DoubanAdapter,
@@ -473,7 +478,8 @@ export async function syncToMultiplePlatforms(
   platformIds: string[],
   article: Article,
   callbacks?: SyncCallbacks,
-  source = 'popup' // 来源：popup, weixin, weixin-editor, mcp 等
+  source = 'popup', // 来源：popup, weixin, weixin-editor, mcp 等
+  options?: { draftOnly?: boolean }
 ): Promise<SyncResult[]> {
   // 创建新的取消控制器
   syncAbortController = new AbortController()
@@ -555,7 +561,7 @@ export async function syncToMultiplePlatforms(
     const result = await syncToPlatform(
       platformId,
       article,
-      undefined,
+      { draftOnly: options?.draftOnly },
       wrappedImageProgress
     )
 

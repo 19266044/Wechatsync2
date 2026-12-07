@@ -30,6 +30,16 @@ export interface PreprocessConfig {
   removeSpecialTagsWithParent?: boolean
   /** 移除 SVG 占位图片 */
   removeSvgImages?: boolean
+  /**
+   * 把 `<svg><foreignObject>` 里的文字拍平成普通段落，并清掉 1×1 的占位 svg。
+   * 微信排版常把标题文字放进 SVG 里压在海报背景上，编辑器会整段过滤掉。
+   */
+  flattenSvgText?: boolean
+  /**
+   * 把 `background-image: url(http...)` 提取成真实的 `<img>`。
+   * 微信大量使用 CSS 背景图承载海报/装饰条，不提取的话这些图会直接消失。
+   */
+  extractBackgroundImages?: boolean
 
   /** 处理代码块 */
   processCodeBlocks?: boolean
@@ -93,6 +103,7 @@ export const DEFAULT_PREPROCESS_CONFIG: PreprocessConfig = {
   removeComments: true,
   removeSpecialTags: true,
   removeSvgImages: true,
+  flattenSvgText: true,
   processCodeBlocks: true,
   processLazyImages: true,
   removeEmptyElements: true,

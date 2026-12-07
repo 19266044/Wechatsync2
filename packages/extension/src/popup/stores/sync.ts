@@ -62,6 +62,8 @@ interface Platform {
 interface Article {
   title: string
   content: string
+  /** 预处理后的正文 HTML（复制到剪贴板时用） */
+  html?: string
   summary?: string
   cover?: string
   /** 平台级标题覆盖（发布前确认标题时设置） */
@@ -72,6 +74,7 @@ interface Article {
 interface SyncTitleOverrides {
   title: string
   platformTitles: Record<string, string>
+  publishMode?: 'draft' | 'publish'
 }
 
 interface SyncResult {
@@ -436,7 +439,12 @@ export const useSyncStore = create<SyncState>((set, get) => ({
       // 传递 syncId 给 background，background 会用这个 ID
       const response = await chrome.runtime.sendMessage({
         type: 'SYNC_ARTICLE',
-        payload: { article, platforms: selectedPlatforms, syncId },
+        payload: {
+          article,
+          platforms: selectedPlatforms,
+          syncId,
+          draftOnly: overrides?.publishMode !== 'publish',
+        },
       })
 
       const allResults: SyncResult[] = response.results || []
@@ -512,7 +520,13 @@ export const useSyncStore = create<SyncState>((set, get) => ({
       // SYNC_ARTICLE 现在同时处理 DSL 和 CMS 平台
       const response = await chrome.runtime.sendMessage({
         type: 'SYNC_ARTICLE',
-        payload: { article, platforms: failedPlatformIds, skipHistory: true, syncId },
+        payload: {
+          article,
+          platforms: failedPlatformIds,
+          skipHistory: true,
+          syncId,
+          draftOnly: overrides?.publishMode !== 'publish',
+        },
       })
 
       const retryResults: SyncResult[] = response.results || []

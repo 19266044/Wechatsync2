@@ -11,6 +11,8 @@ import * as wordpressAdapter from '../adapters/cms/wordpress'
 import * as metaweblogAdapter from '../adapters/cms/metaweblog'
 import { startMcpClient, stopMcpClient, getMcpStatus, mcpClient } from '../mcp/client'
 import { createLogger } from '../lib/logger'
+import { BUILD_TAG } from '../lib/build-info'
+import { ensureWeixinImageRefererRule } from '../lib/weixin-image-rule'
 import {
   trackInstall,
   trackCmsSync,
@@ -38,6 +40,16 @@ import {
 
 const logger = createLogger('Background')
 
+// 启动时打一条构建标记，方便确认浏览器里跑的是哪一版
+// （改了 dist 里的文件不会热更新，必须去 chrome://extensions 点「重新加载」）
+console.info(`[Wechatsync] build ${BUILD_TAG}`)
+
+// 网络层保险：把发往微信图床的 Referer 改写成微信自己的值，
+// 避免任何遗漏 referrerPolicy 的代码路径拿到「未经允许不可引用」占位图
+void ensureWeixinImageRefererRule().then(ok => {
+  console.info(`[Wechatsync] 微信图床 Referer 规则: ${ok ? '已生效' : '未注册'}`)
+})
+
 type CMSType = 'wordpress' | 'typecho' | 'metaweblog'
 
 // 消息类型
@@ -45,7 +57,7 @@ type MessageAction =
   | { type: 'GET_PLATFORMS' }
   | { type: 'CHECK_ALL_AUTH'; payload?: { forceRefresh?: boolean } }
   | { type: 'CHECK_AUTH'; payload: { platformId: string } }
-  | { type: 'SYNC_ARTICLE'; payload: { article: any; platforms: string[]; allSelectedPlatforms?: string[]; skipHistory?: boolean; source?: string; syncId?: string } }
+  | { type: 'SYNC_ARTICLE'; payload: { article: any; platforms: string[]; allSelectedPlatforms?: string[]; skipHistory?: boolean; source?: string; syncId?: string; draftOnly?: boolean } }
   | { type: 'OPEN_SYNC_PAGE'; path?: string }
   | { type: 'TEST_CMS_CONNECTION'; payload: { type: CMSType; url: string; username: string; password: string } }
   | { type: 'SYNC_TO_CMS'; payload: { accountId: string; article: any } }
@@ -61,7 +73,7 @@ type MessageAction =
   | { type: 'CLEAR_SYNC_STATE' }
   | { type: 'UPDATE_SYNC_STATUS'; payload: { status: 'syncing' | 'completed' } }
   | { type: 'CANCEL_SYNC' }
-  | { type: 'START_SYNC_FROM_EDITOR'; article: any; platforms: string[]; syncId?: string }
+  | { type: 'START_SYNC_FROM_EDITOR'; article: any; platforms: string[]; syncId?: string; draftOnly?: boolean }
   | { type: 'UPLOAD_IMAGE'; payload: { src: string; platform?: string } }
   | { type: 'MAGIC_CALL'; payload: { methodName: string; data: any } }
   | { type: 'CLEAR_UPDATE_BADGE' }
@@ -126,7 +138,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
     }
 
     case 'SYNC_ARTICLE': {
-      const { article, platforms, allSelectedPlatforms, skipHistory, source = 'popup', syncId: passedSyncId } = message.payload
+      const { article, platforms, allSelectedPlatforms, skipHistory, source = 'popup', syncId: passedSyncId, draftOnly } = message.payload
       const senderTabId = sender?.tab?.id
 
       const rateLimitWarning = await checkSyncFrequency(platforms)
@@ -149,6 +161,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
           source,
           syncId,
           allSelectedPlatforms,
+          draftOnly,
           // 预处理统一走 performSync 内部的 sendPreprocessMessage
           // （活动标签页 → 全部标签页 → 临时标签页三级 fallback）
         },
@@ -481,7 +494,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
     }
 
     case 'START_SYNC_FROM_EDITOR': {
-      const { article, platforms, syncId: passedSyncId } = message
+      const { article, platforms, syncId: passedSyncId, draftOnly } = message
       const tabId = sender?.tab?.id
 
       if (!tabId) {
@@ -499,7 +512,7 @@ async function handleMessage(message: MessageAction, sender?: chrome.runtime.Mes
       const { results: allResults } = await performSync(
         article,
         platforms,
-        { source: 'editor', syncId },
+        { source: 'editor', syncId, draftOnly },
         {
           onResult: (result) => {
             sendToTab({ type: 'SYNC_PROGRESS', result })

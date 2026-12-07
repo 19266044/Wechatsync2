@@ -62,6 +62,8 @@ interface SyncOptions {
   source?: string
   syncId?: string
   allSelectedPlatforms?: string[]
+  /** 只存草稿（默认 true）；false 时支持的平台直接发布 */
+  draftOnly?: boolean
 }
 
 export interface SyncProgressCallbacks {
@@ -216,7 +218,7 @@ export async function performSync(
   options: SyncOptions = {},
   callbacks: SyncProgressCallbacks = {}
 ): Promise<{ results: SyncResult[]; syncId: string }> {
-  const { skipHistory = false, source = 'mcp', syncId: passedSyncId, allSelectedPlatforms } = options
+  const { skipHistory = false, source = 'mcp', syncId: passedSyncId, allSelectedPlatforms, draftOnly = true } = options
   const { onResult, onImageProgress, onDetailProgress } = callbacks
 
   const allPlatformMetas = getAllPlatformMetas()
@@ -316,7 +318,7 @@ export async function performSync(
       onDetailProgress: (progress: SyncDetailProgress) => {
         onDetailProgress?.(progress)
       },
-    }, source)
+    }, source, { draftOnly })
   }
 
   // CMS 内容也需要源平台链接清理，走 content script 预处理

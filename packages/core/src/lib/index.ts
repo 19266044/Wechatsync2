@@ -6,6 +6,9 @@ export * from './markdown-to-draft'
 // Markdown 图片解析
 export * from './markdown-images'
 
+// 第三方图片下载（微信图床防盗链处理）
+export * from './image-fetch'
+
 // 日志系统
 export * from './logger'
 

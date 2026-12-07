@@ -140,6 +140,7 @@ export function SyncDialogPage() {
       article: finalArticle,
       platforms: selectedPlatforms,
       syncId,
+      draftOnly: overrides?.publishMode !== 'publish',
     })
   }
 
@@ -159,6 +160,7 @@ export function SyncDialogPage() {
       article: finalArticle,
       platforms: failed,
       syncId,
+      draftOnly: overrides?.publishMode !== 'publish',
     })
   }
 

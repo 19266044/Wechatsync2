@@ -89,6 +89,19 @@ export function preprocessForPlatform(rawHtml: string, config: PreprocessConfig)
     processLazyImages(container)
   }
 
+  // CSS 背景图提取成真实 <img>：必须在 removeEmptyElements 之前，
+  // 否则「只有背景图的空 section」会先被当成空元素删掉
+  if (config.extractBackgroundImages) {
+    extractBackgroundImages(container)
+  }
+
+  // SVG 文字拍平：微信会把海报上的标题塞进 <svg><foreignObject>，
+  // 编辑器（头条等）整段过滤 <svg> 后文字就没了。
+  // 放在背景图提取之后，才能知道这行字是否已经失去背景色衬托
+  if (config.flattenSvgText) {
+    flattenSvgText(container)
+  }
+
   if (config.removeEmptyElements) {
     removeEmptyElements(container)
   }
@@ -248,6 +261,141 @@ function processSvgImages(container: HTMLElement): void {
 }
 
 /**
+ * 拍平 SVG 文字
+ *
+ * 微信编辑器把「海报背景图 + 标题文字」实现为：
+ *   <section style="background-image:url(海报)"> <svg><foreignObject>喜报</foreignObject></svg> </section>
+ *
+ * 标题文字在 SVG 的 foreignObject 里，微博/头条编辑器要么直接过滤 <svg>，
+ * 要么渲染成空白 —— 于是海报上只剩背景，字全丢了。
+ *
+ * 这里把 foreignObject 的内容提成普通块级元素（保留 font-size/color 等内联样式），
+ * 同时删掉微信用来撑排版的 1×1 空 svg（18 个里通常 10 个是这种垃圾）。
+ */
+function flattenSvgText(container: HTMLElement): void {
+  // 1. 清掉不可见的占位 svg（viewBox="0 0 1 1" 或宽高为 0）
+  container.querySelectorAll('svg').forEach((svg) => {
+    if (svg.querySelector('foreignObject')) return
+    const viewBox = (svg.getAttribute('viewbox') || svg.getAttribute('viewBox') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const width = svg.getAttribute('width') || ''
+    const height = svg.getAttribute('height') || ''
+    if (/^0 0 1 1$/.test(viewBox) || width === '0' || height === '0') {
+      svg.remove()
+    }
+  })
+
+  // 2. 把含 foreignObject 的最外层 svg 换成普通容器
+  const withForeignObject = Array.from(container.querySelectorAll('svg'))
+    .filter(svg => !!svg.querySelector('foreignObject'))
+
+  // 只处理最外层，避免嵌套 svg 被重复提取
+  const outermost = withForeignObject.filter(
+    svg => !withForeignObject.some(other => other !== svg && other.contains(svg))
+  )
+
+  for (const svg of outermost) {
+    const holder = document.createElement('div')
+    holder.setAttribute('data-wcs-svg-text', '1')
+
+    svg.querySelectorAll('foreignObject').forEach((fo) => {
+      const block = document.createElement('div')
+      block.innerHTML = (fo as unknown as Element).innerHTML
+      holder.appendChild(block)
+    })
+
+    // 背景图已被抽走（extractBackgroundImages 打了标记）时，文字会落在白底上，
+    // 原来那套浅色字（如 rgb(255,243,216)）就看不见了，去掉 color 用默认色
+    const bgExtracted = svg.closest('[data-wcs-bg-extracted]')
+    if (bgExtracted) {
+      holder.querySelectorAll('[style]').forEach((el) => {
+        const style = el.getAttribute('style') || ''
+        const cleaned = style.replace(/(^|;)\s*color\s*:[^;]*/gi, '').trim()
+        if (cleaned) el.setAttribute('style', cleaned)
+        else el.removeAttribute('style')
+      })
+    }
+
+    if (!holder.textContent?.trim() && !holder.querySelector('img')) {
+      svg.remove()
+      continue
+    }
+
+    svg.parentNode?.replaceChild(holder, svg)
+  }
+}
+
+/**
+ * 微信懒加载背景图把真实地址放在这些属性上
+ * （线上实测：9/10 的背景图 `background-image` 是 1×1 透明 gif 的 data URI，
+ *  真地址在 `data-lazy-bgimg`，滚动到可视区才会被替换进 style）
+ */
+const LAZY_BG_ATTRS = [
+  'data-lazy-bgimg',
+  'data-backsrc',
+  'data-background',
+  'data-bg',
+  'data-original',
+]
+
+/**
+ * 把 CSS 背景图提取成真实 <img>
+ *
+ * 微信大量用 `background-image` 承载海报、装饰条、引用卡片底纹。
+ * 这些图不是 <img>，图片上传流程完全看不到它们，
+ * 到了不支持内联样式的平台（头条会清掉 style）就整块消失。
+ *
+ * 处理方式：删掉 background-image 声明，在元素最前面插一张 <img>。
+ * 版式会从「背景 + 文字」变成「图 + 文字」，但内容不丢。
+ */
+function extractBackgroundImages(container: HTMLElement): void {
+  const selector = '[style*="background-image"], ' + LAZY_BG_ATTRS.map(a => `[${a}]`).join(', ')
+  const candidates = Array.from(container.querySelectorAll<HTMLElement>(selector))
+
+  for (const el of candidates) {
+    const style = el.getAttribute('style') || ''
+    const match = /background-image\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)/i.exec(style)
+
+    let url = match ? match[1].trim() : ''
+
+    // 懒加载占位：style 里是 data:image/gif;base64,... 的 1×1 透明图，
+    // 真地址在 data-lazy-bgimg 之类的属性上
+    if (!/^https?:\/\//i.test(url)) {
+      url = ''
+      for (const attr of LAZY_BG_ATTRS) {
+        const value = (el.getAttribute(attr) || '').trim()
+        if (/^https?:\/\//i.test(value)) {
+          url = value
+          break
+        }
+      }
+    }
+
+    if (!url) continue
+
+    // 元素里已经有图了（微信有时同时给 <img> 和背景），不重复插
+    if (el.querySelector('img')) continue
+
+    // 移除 background-image 声明，其余样式保留
+    const rest = style
+      .replace(/background-image\s*:\s*url\([^)]*\)\s*;?/gi, '')
+      .replace(/;{2,}/g, ';')
+      .replace(/^;|;$/g, '')
+      .trim()
+    if (rest) el.setAttribute('style', rest)
+    else el.removeAttribute('style')
+
+    el.setAttribute('data-wcs-bg-extracted', '1')
+
+    const img = document.createElement('img')
+    img.setAttribute('src', url)
+    img.setAttribute('data-wcs-bg-image', '1')
+    el.insertBefore(img, el.firstChild)
+  }
+}
+
+/**
  * 清理源平台链接（站内链接去除、跳转中转还原）
  * 规则定义在 @wechatsync/core SOURCE_LINK_*_DOMAINS，新增平台只需加域名
  */
@@ -298,21 +446,32 @@ function processLinks(container: HTMLElement, keepDomains?: string[]): void {
 
 /**
  * 处理懒加载图片
+ *
+ * 微信线上有几种占位形态，都要认：
+ * - `src` 缺失
+ * - `src="data:image/svg+xml,..."`（1×1 svg）
+ * - `src="data:image/gif;base64,R0lGOD..."`（1×1 透明 gif）
+ *
+ * 只要还有 `data-src`，且当前 `src` 不是真正的 http 地址，就用 `data-src` 覆盖。
  */
 function processLazyImages(container: HTMLElement): void {
   const imgs = container.querySelectorAll('img')
   const lazySrcAttrs = ['data-src', 'data-original', 'data-actualsrc', '_src']
 
   imgs.forEach((img) => {
-    for (const attr of lazySrcAttrs) {
-      const lazySrc = img.getAttribute(attr)
-      if (lazySrc && !lazySrc.startsWith('data:image/svg')) {
-        if (!img.src || img.src.startsWith('data:image/svg')) {
-          img.src = lazySrc
+    const current = img.getAttribute('src') || ''
+    const isPlaceholder = !current || current.startsWith('data:')
+
+    if (isPlaceholder) {
+      for (const attr of lazySrcAttrs) {
+        const lazySrc = img.getAttribute(attr)
+        if (lazySrc && !lazySrc.startsWith('data:')) {
+          img.setAttribute('src', lazySrc)
+          break
         }
-        break
       }
     }
+
     lazySrcAttrs.forEach(attr => img.removeAttribute(attr))
   })
 }
@@ -993,6 +1152,12 @@ export function preprocessContentDOM(container: HTMLElement): void {
   removeElements(container, ['mpprofile', 'qqmusic', 'mpvoice', 'mpcps', 'mp-miniprogram', 'mp-common-product'])
   processSvgImages(container)
   processLazyImages(container)
+  // 背景图提取 + SVG 文字拍平：微信把海报做成 CSS 背景图和 <svg><foreignObject>，
+  // 不处理的话「复制正文」和同步出去的内容都会缺图缺字。
+  // 顺序要求：先抽背景图（否则只剩背景图的空 section 会被 removeEmptyElements 删掉），
+  // 再拍平 SVG 文字（此时才知道这行字是否已经失去背景色衬托）。
+  extractBackgroundImages(container)
+  flattenSvgText(container)
   processCodeBlocks(container)
   removeEmptyElements(container)
   removeDataAttributes(container)

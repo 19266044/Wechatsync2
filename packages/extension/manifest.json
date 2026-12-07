@@ -22,7 +22,8 @@
     "tabs",
     "alarms",
     "contextMenus",
-    "downloads"
+    "downloads",
+    "clipboardWrite"
   ],
   "host_permissions": [
     "http://*/*",

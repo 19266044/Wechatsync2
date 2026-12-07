@@ -5,6 +5,7 @@ import { CodeAdapter, type ImageUploadResult } from '../code-adapter'
 import type { Article, AuthResult, SyncResult, PlatformMeta } from '../../types'
 import type { PublishOptions } from '../types'
 import { createLogger } from '../../lib/logger'
+import { downloadImageBlob } from '../../lib/image-fetch'
 
 const logger = createLogger('Baijiahao')
 
@@ -26,6 +27,10 @@ export class BaijiahaoAdapter extends CodeAdapter {
   /** 预处理配置: 百家号使用 HTML 格式 */
   readonly preprocessConfig = {
     outputFormat: 'html' as const,
+    // 微信的海报/装饰图靠 background-image 承载，不抽成 <img> 会整块丢失
+    extractBackgroundImages: true,
+    // 海报上的标题文字在 <svg><foreignObject> 里，编辑器会过滤掉
+    flattenSvgText: true,
   }
 
   private userInfo: BaijiahaoUserInfo | null = null
@@ -108,6 +113,8 @@ export class BaijiahaoAdapter extends CodeAdapter {
         {
           skipPatterns: ['baijiahao.baidu.com', 'bdstatic.com', 'bcebos.com'],
           onProgress: options?.onImageProgress,
+          // 传不上去的外链图留在正文里会变成微信水印图
+          removeOnFailure: true,
         }
       )
 
@@ -166,11 +173,19 @@ export class BaijiahaoAdapter extends CodeAdapter {
   }
 
   protected async uploadImageByUrl(src: string): Promise<ImageUploadResult> {
-    const imageResponse = await fetch(src)
-    if (!imageResponse.ok) {
+    // 微信图床必须「不带 Referer」请求，否则拿回来的是那张
+    // 「此图片来自微信公众平台 未经允许不可引用」占位图（HTTP 200、约 2.8KB）
+    const downloaded = await downloadImageBlob(
+      (url, init) => this.runtime.fetch(url, init),
+      src,
+      msg => logger.debug(`[download] ${msg}`)
+    )
+
+    if (!downloaded) {
       throw new Error('图片下载失败: ' + src)
     }
-    const imageBlob = await imageResponse.blob()
+
+    const imageBlob = downloaded.blob
 
     const formData = new FormData()
     formData.append('media', imageBlob, 'image.jpg')
