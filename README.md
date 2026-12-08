@@ -10,6 +10,49 @@
 
 > 🔥 支持 **Anthropic MCP 协议**，可在 Claude Desktop / Claude Code 中通过 AI 一键发布文章
 
+> ⚠️ **这是 [wechatsync/Wechatsync](https://github.com/wechatsync/Wechatsync) 的定制分支。**
+> 上游的通用功能说明见下文；**本仓库在它基础上做了哪些改动**见下面这一节。
+
+## 本仓库相对上游的改动
+
+| 改动 | 说明 |
+| --- | --- |
+| **发布前确认标题** | 同步前弹出确认面板，可手动改标题，并按各平台字数限制自动截断。微博这类标题超限就发布失败的平台，不用再反复试 |
+| **微信图片防盗链修复** | 微信图床图片统一走 `no-referrer` 下载，并识别 2.8KB 的「未经允许不可引用」占位图；上传失败的图片从正文移除，不再把水印图传出去 |
+| **网络层 Referer 兜底** | 用 `declarativeNetRequest` 会话规则把发往 `qpic.cn` / `qlogo.cn` 的 Referer 改写成 `mp.weixin.qq.com`，页面上下文里发起的取图也拿不到占位图 |
+| **微信排版兼容** | 懒加载图片（`data-src` / data URI 占位）还原真实地址；CSS 背景图提取成真实 `<img>`；`<svg><foreignObject>` 里的海报标题拍平成普通段落 |
+| **头条号适配** | 新增头条号适配器，支持草稿与直发 |
+| **复制正文** | 正文图片下载后内嵌成 data URL 写进剪贴板，可直接粘贴到任意富文本编辑器，不需要再传一次图 |
+| **复制 HTML 源码** | 同一份内容以 HTML 源码写进 `text/plain`，粘到编辑器的「HTML / 源码」输入框即可；同时清掉微信内部属性、class、写死的像素宽度和 `!important` |
+| **构建标记** | popup 页头与 Service Worker 日志会打印 `build <版本>`，用来确认浏览器里加载的到底是哪一版 |
+
+### 关于微信图片水印
+
+公众号图床（`mmbiz.qpic.cn` / `mmecoa.qpic.cn`）按 Referer 判定盗链：**只要 Referer 不是微信自己的域名，就返回一张约 2.8KB 的「此图片来自微信公众平台 未经允许不可引用」占位图**，而且 HTTP 状态码是 200、不是空文件 —— 所以 `if (blob.size < 512) skip` 这类判断完全拦不住。
+
+实测（同一张图）：
+
+| Referer | 结果 |
+| --- | --- |
+| 无 Referer | 真图（≈390 KB） |
+| `https://mp.weixin.qq.com/` | 真图 |
+| `https://mp.toutiao.com/` 等任意第三方域名 | 占位图（2839 B） |
+| `chrome-extension://<扩展ID>/` | 占位图（2839 B） |
+
+因此下载时必须显式 `referrerPolicy: 'no-referrer'`。注意 `fetch(url, { referrer: 'https://mp.weixin.qq.com/' })` 是无效的 —— 按 Fetch 规范，跨源的 `referrer` 会被降级成 `"client"`，最终还是发扩展协议。
+
+### 本地构建与加载
+
+```bash
+pnpm install
+cd packages/extension
+pnpm build
+```
+
+然后打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择 `packages/extension/dist`。
+
+改完代码要**重新构建 + 在扩展页点一次「重新加载」**，未打包扩展不会热更新（Chrome 137 之后命令行 `--load-extension` 已被禁用，只能手动加载）。popup 页头显示的 `build` 后面的内容，就是当前实际加载的版本。
+
 ## 工作原理
 
 **文章同步助手不是爬虫，不模拟登录，不经过任何第三方服务器。**
