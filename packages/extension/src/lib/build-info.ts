@@ -7,4 +7,4 @@
  *
  * 每次打包发布时改一下这个值。
  */
-export const BUILD_TAG = '2026-12-07 复制正文 v4'
+export const BUILD_TAG = '2026-12-08 复制HTML v5'

@@ -8,7 +8,7 @@ vi.mock('@wechatsync/core', async (importOriginal) => {
   return { ...actual }
 })
 
-import { buildCopyPayload, htmlToPlainText } from '../src/lib/clipboard-copy'
+import { buildCopyPayload, htmlToPlainText, normalizeForPaste } from '../src/lib/clipboard-copy'
 
 /** 造一个假的 fetch，记录每次请求的 init */
 function makeFetcher(map: Record<string, Uint8Array>) {
@@ -147,5 +147,120 @@ describe('buildCopyPayload', () => {
     )
 
     expect(seen).toEqual(['1/2', '2/2'])
+  })
+})
+
+describe('normalizeForPaste（粘贴前的清理）', () => {
+  /** 造一个容器并跑清理，返回 innerHTML */
+  function run(html: string): string {
+    const host = document.createElement('div')
+    host.innerHTML = html
+    normalizeForPaste(host)
+    return host.innerHTML
+  }
+
+  it('清掉微信内部属性 nodeleaf / leaf / type / _width', () => {
+    const out = run('<section nodeleaf="" leaf="1" type="block" _width="100%">x</section>')
+    expect(out).not.toContain('nodeleaf')
+    expect(out).not.toContain('leaf=')
+    expect(out).not.toContain('_width')
+    expect(out).toBe('<section>x</section>')
+  })
+
+  it('清掉微信内部 class，保留其他 class', () => {
+    const out = run('<img class="rich_pages wxw-img js_img_placeholder keep-me" src="a.png">')
+    expect(out).toContain('keep-me')
+    expect(out).not.toContain('rich_pages')
+    expect(out).not.toContain('wxw-img')
+    expect(out).not.toContain('js_img_placeholder')
+  })
+
+  it('class 全是微信内部类时整个属性去掉', () => {
+    const out = run('<p class="rich_pages wxw-img">x</p>')
+    expect(out).toBe('<p>x</p>')
+  })
+
+  it('去掉 !important（否则目标编辑器改不动图片尺寸）', () => {
+    const out = run('<img style="width: 677px !important; height: auto !important;" src="a.png">')
+    expect(out).not.toContain('!important')
+  })
+
+  it('通栏图（>=400px）改成 100% 宽，跟着容器走', () => {
+    const out = run('<img style="width: 677px; height: auto;" src="a.png">')
+    expect(out).toContain('width: 100%')
+    expect(out).not.toContain('677px')
+  })
+
+  it('小图（<400px）保留原宽度，但加 max-width 兜底', () => {
+    const out = run('<img style="width: 249px;" src="a.png">')
+    expect(out).toContain('width: 249px')
+    expect(out).toContain('max-width: 100%')
+  })
+
+  it('所有图片都有 max-width: 100%', () => {
+    const out = run('<img src="a.png"><img style="width: 100px" src="b.png">')
+    expect((out.match(/max-width: 100%/g) || []).length).toBe(2)
+  })
+
+  it('去掉 visibility: visible，但保留 visibility: hidden', () => {
+    const out = run('<p style="visibility: visible">a</p><p style="visibility: hidden">b</p>')
+    expect(out).not.toContain('visibility: visible')
+    expect(out).toContain('visibility: hidden')
+  })
+
+  it('去掉纯交互样式（pointer-events / cursor / -webkit-tap-highlight-color）', () => {
+    const out = run(
+      '<p style="pointer-events: initial; cursor: pointer; -webkit-tap-highlight-color: rgba(0,0,0,0); color: red">x</p>'
+    )
+    expect(out).not.toContain('pointer-events')
+    expect(out).not.toContain('cursor')
+    expect(out).not.toContain('tap-highlight')
+    expect(out).toContain('color: red')
+  })
+
+  it('保留真正影响观感的样式', () => {
+    const out = run(
+      '<section style="background-color: rgb(255,249,237); text-align: justify; font-size: 16px; color: rgb(62,62,62); letter-spacing: 1px">x</section>'
+    )
+    expect(out).toContain('background-color')
+    expect(out).toContain('text-align: justify')
+    expect(out).toContain('font-size: 16px')
+    expect(out).toContain('letter-spacing: 1px')
+  })
+})
+
+describe('buildCopyPayload 的 plainMode', () => {
+  const url = 'https://example.com/a.png'
+
+  it("默认（text）时 plain 是纯文本，图片写成 [图片]", async () => {
+    const { fetcher } = makeFetcher({ [url]: bigBytes() })
+    const result = await buildCopyPayload(`<p>正文</p><img src="${url}">`, fetcher)
+    expect(result.plain).not.toContain('<p>')
+    expect(result.plain).toContain('[图片]')
+  })
+
+  it("plainMode=html 时 plain 就是 HTML 源码本身", async () => {
+    const { fetcher } = makeFetcher({ [url]: bigBytes() })
+    const result = await buildCopyPayload(
+      `<p>正文</p><img src="${url}">`,
+      fetcher,
+      undefined,
+      { plainMode: 'html' }
+    )
+    expect(result.plain).toBe(result.html)
+    expect(result.plain).toContain('<p>正文</p>')
+    expect(result.plain).toContain('data:image/png;base64,')
+  })
+
+  it('两种模式下 html 都经过清理', async () => {
+    const { fetcher } = makeFetcher({ [url]: bigBytes() })
+    const raw = `<section nodeleaf=""><img class="rich_pages wxw-img" style="width: 677px !important" src="${url}"></section>`
+    for (const plainMode of ['text', 'html'] as const) {
+      const result = await buildCopyPayload(raw, fetcher, undefined, { plainMode })
+      expect(result.html).not.toContain('nodeleaf')
+      expect(result.html).not.toContain('rich_pages')
+      expect(result.html).not.toContain('!important')
+      expect(result.html).toContain('width: 100%')
+    }
   })
 })

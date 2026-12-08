@@ -34,6 +34,128 @@ const SHRINK_QUALITY = 0.85
 /** 内嵌图片总字节上限（base64 字符串长度） */
 const MAX_INLINE_BYTES = 12 * 1024 * 1024
 
+// ============ 粘贴前的 HTML 清理 ============
+
+/**
+ * 微信编辑器自己的 class。
+ *
+ * 这些 class 在公众号页面上由微信的 CSS 定义（占位灰底、点击高亮之类），
+ * 到了别的编辑器里要么指不到任何规则，要么和对方同名 class 打架 —— 都不该带出去。
+ */
+const WECHAT_CLASS_TOKENS = new Set([
+  'rich_pages',
+  'wxw-img',
+  'js_img_placeholder',
+  'wx_img_placeholder',
+  'wx_imgbc_placeholder',
+  'mp_article_text_link',
+  'wx_tap_link',
+  'js_wx_tap_highlight',
+  'js_poi_entry',
+  'wx_poi_link',
+  '__bg_gif',
+])
+
+/** 微信内部标记属性，没有任何语义，纯噪音 */
+const DROP_ATTRS = ['nodeleaf', 'leaf', 'type', '_width', 'pointer-events']
+
+/** 只对交互有意义、换到编辑器里毫无用处的样式 */
+const DROP_STYLE_PROPS = new Set([
+  '-webkit-tap-highlight-color',
+  'pointer-events',
+  'cursor',
+  'user-select',
+  '-webkit-user-select',
+  'touch-action',
+  'outline',
+])
+
+/**
+ * 超过这个像素宽度的图片按「通栏图」处理。
+ *
+ * 微信会按自己的容器宽度（约 677px）给每张图写死 `width: 540px !important`，
+ * 换到别的编辑器不是溢出就是缩成一小块。通栏图改成 width:100% 才跟着容器走。
+ * 小于这个宽度的图（小图标、二维码）宽度是作者有意的，保留原值加 max-width 兜底。
+ */
+const FULL_WIDTH_IMAGE_PX = 400
+
+/** 把 `a: b; c: d` 拆成有序键值对，并去掉 `!important` */
+function parseStyle(style: string | null): Array<[string, string]> {
+  if (!style) return []
+  const pairs: Array<[string, string]> = []
+  for (const part of style.split(';')) {
+    const idx = part.indexOf(':')
+    if (idx < 0) continue
+    const prop = part.slice(0, idx).trim().toLowerCase()
+    // !important 会锁死目标编辑器想按自己容器宽度调整图片的能力，一律去掉
+    const value = part.slice(idx + 1).replace(/!important/gi, '').trim()
+    if (!prop || !value) continue
+    pairs.push([prop, value])
+  }
+  return pairs
+}
+
+/** 样式 → Map，顺手丢掉无用属性；后写的覆盖前面的，与 CSS 一致 */
+function styleToMap(style: string | null): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const [prop, value] of parseStyle(style)) {
+    if (DROP_STYLE_PROPS.has(prop)) continue
+    // visibility: visible 是微信 JS 补的，没有信息量；hidden 要保留
+    if (prop === 'visibility' && value === 'visible') continue
+    map.set(prop, value)
+  }
+  return map
+}
+
+function mapToStyle(map: Map<string, string>): string {
+  return Array.from(map.entries())
+    .map(([prop, value]) => `${prop}: ${value}`)
+    .join('; ')
+}
+
+/** 图片尺寸归一：通栏图改成 100% 宽，所有图都加 max-width 兜底 */
+function normalizeImageStyle(img: Element): void {
+  const map = styleToMap(img.getAttribute('style'))
+
+  const width = map.get('width') || ''
+  const px = /^([\d.]+)px$/i.exec(width)
+  if (px && parseFloat(px[1]) >= FULL_WIDTH_IMAGE_PX) {
+    map.set('width', '100%')
+  }
+
+  map.set('max-width', '100%')
+  if (!map.has('height')) map.set('height', 'auto')
+
+  img.setAttribute('style', mapToStyle(map))
+}
+
+/**
+ * 按「粘贴到别的编辑器」的标准清理正文 DOM。
+ *
+ * 处理三类问题：
+ * 1. 微信内部属性/class —— 别的编辑器不认，还可能撞名
+ * 2. 写死的像素宽度 + `!important` —— 换容器就错位，且编辑器改不动
+ * 3. 纯交互样式 —— 复制出去没有意义
+ */
+export function normalizeForPaste(root: Element): void {
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    for (const attr of DROP_ATTRS) el.removeAttribute(attr)
+
+    const cls = el.getAttribute('class')
+    if (cls !== null) {
+      const kept = cls.split(/\s+/).filter(token => token && !WECHAT_CLASS_TOKENS.has(token))
+      if (kept.length) el.setAttribute('class', kept.join(' '))
+      else el.removeAttribute('class')
+    }
+
+    if (el.tagName === 'IMG') {
+      normalizeImageStyle(el)
+    } else if (el.hasAttribute('style')) {
+      el.setAttribute('style', mapToStyle(styleToMap(el.getAttribute('style'))))
+    }
+  }
+}
+
 export interface CopyBuildResult {
   html: string
   plain: string
@@ -155,10 +277,21 @@ export function htmlToPlainText(html: string): string {
  * @param fetcher 通常是 `(url, init) => fetch(url, init)`
  * @param onProgress 图片下载进度回调
  */
+export interface BuildCopyOptions {
+  /**
+   * `text/plain` 里放什么：
+   * - `text`（默认）纯文本，图片位置写成 [图片]
+   * - `html` 直接放 HTML 源码 —— 粘到编辑器的「HTML / 源码」输入框里就是完整标记，
+   *   粘到富文本编辑器里浏览器会优先用 text/html，仍然按排版渲染
+   */
+  plainMode?: 'text' | 'html'
+}
+
 export async function buildCopyPayload(
   rawHtml: string,
   fetcher: Fetcher,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  options?: BuildCopyOptions
 ): Promise<CopyBuildResult> {
   const doc = new DOMParser().parseFromString(rawHtml, 'text/html')
   const allImages = Array.from(doc.body.querySelectorAll('img'))
@@ -239,10 +372,13 @@ export async function buildCopyPayload(
     if (failedSet.has(src)) img.remove()
   })
 
+  // 清掉微信内部属性/class、写死的像素宽度、无用的交互样式
+  normalizeForPaste(doc.body)
+
   const html = doc.body.innerHTML
   return {
     html,
-    plain: htmlToPlainText(html),
+    plain: options?.plainMode === 'html' ? html : htmlToPlainText(html),
     imageTotal: targets.length,
     imageInlined: inlined,
     imageFailed: failed,
